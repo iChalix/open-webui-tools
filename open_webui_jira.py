@@ -4,8 +4,9 @@ description: A comprehensive tool for interacting with Jira - search, view, crea
 repository: https://github.com/taylorwilsdon/open-webui-tools
 author: @taylorwilsdon
 author_url: https://github.com/taylorwilsdon
-version: 1.0.3
+version: 1.1.0
 changelog:
+  - 1.1.0: Migration to Jira REST API v3, added nextPageToken pagination support, deprecated 'latest' API version
   - 1.0.3: Improved date formatting, enhanced HTML content handling, better comment display
   - 1.0.2: Extensive refactor - simplified logging, fixed duplicate messages, improved formatting
   - 1.0.1: Update with PAT support
@@ -254,7 +255,7 @@ class Jira:
         }
         if self.pat:
             self.headers["Authorization"] = f"Bearer {self.pat}"
-        self.api_version = "latest"
+        self.api_version = "3"
         self.logger.info(
             f"Initialized Jira client for {self.base_url} (API version: {self.api_version})"
         )
@@ -436,8 +437,17 @@ class Jira:
             )
             raise JiraApiError(f"Invalid response structure: missing {str(e)}") from e
 
-    def search(self, query: str, max_results: int = 10):
-        """Search for Jira issues using JQL or free text"""
+    def search(self, query: str, max_results: int = 10, next_page_token: str = None):
+        """Search for Jira issues using JQL or free text with v3 API pagination support
+
+        Args:
+            query: JQL query or free text search
+            max_results: Maximum number of results to return (default: 10)
+            next_page_token: Token for fetching the next page of results (optional)
+
+        Returns:
+            Dict containing issues, total count, displayed count, and nextPageToken (if available)
+        """
         self.logger.info(f"Searching issues with query: {query}")
         endpoint = "search"
 
@@ -463,6 +473,12 @@ class Jira:
             "maxResults": max_results,
             "fields": "summary,status,issuetype,priority,updated",
         }
+
+        # Add nextPageToken for pagination if provided (v3 API feature)
+        if next_page_token:
+            params["nextPageToken"] = next_page_token
+            self.logger.debug(f"Using nextPageToken for pagination: {next_page_token}")
+
         raw_response = self.get(endpoint, params)
 
         issues = []
@@ -489,11 +505,18 @@ class Jira:
                 self.logger.warning(f"Missing field in search result item: {e}")
                 # Continue processing other results rather than failing completely
 
-        return {
+        result = {
             "issues": issues,
             "total": raw_response.get("total", 0),
             "displayed": len(issues),
         }
+
+        # Include nextPageToken if available for v3 API pagination
+        if "nextPageToken" in raw_response and raw_response["nextPageToken"]:
+            result["nextPageToken"] = raw_response["nextPageToken"]
+            self.logger.debug(f"Next page token available: {raw_response['nextPageToken']}")
+
+        return result
 
     def get_projects(self):
         """Get a list of available projects"""
@@ -880,15 +903,22 @@ class Tools:
         query: str,
         __event_emitter__: Callable[[dict], Awaitable[None]],
         max_results: int = 10,
+        next_page_token: str = None,
         __user__: dict = {},
     ):
-        """Search for Jira issues using JQL or free text."""
+        """Search for Jira issues using JQL or free text with v3 API pagination support.
+
+        Args:
+            query: JQL query or free text search
+            max_results: Maximum number of results to return (default: 10)
+            next_page_token: Token for fetching the next page of results (optional)
+        """
         event_emitter = EventEmitter(__event_emitter__)
 
         try:
             await event_emitter.emit_status(f"Searching Jira for: {query}", False)
             jira = self._get_jira_client()
-            results = jira.search(query, max_results)
+            results = jira.search(query, max_results, next_page_token)
 
             if not results["issues"]:
                 await event_emitter.emit_status(
@@ -901,6 +931,11 @@ class Tools:
                 results["issues"], results["total"], results["displayed"]
             )
             await event_emitter.emit_message(table_markdown)
+
+            # Add pagination info if more results are available
+            if "nextPageToken" in results:
+                pagination_info = f"\n*Note: More results available. Use nextPageToken: `{results['nextPageToken']}` to fetch the next page.*"
+                await event_emitter.emit_message(pagination_info)
 
             await event_emitter.emit_status(
                 f"Found {results['total']} issues matching your query", True

@@ -4,8 +4,9 @@ description: A comprehensive tool for interacting with Jira - search, view, crea
 repository: https://github.com/taylorwilsdon/open-webui-tools
 author: @taylorwilsdon
 author_url: https://github.com/taylorwilsdon
-version: 1.1.0
+version: 1.1.1
 changelog:
+  - 1.1.1: Fixed 410 error by migrating to /search/jql endpoint (replaces deprecated /search endpoint)
   - 1.1.0: Migration to Jira REST API v3, added nextPageToken pagination support, deprecated 'latest' API version
   - 1.0.3: Improved date formatting, enhanced HTML content handling, better comment display
   - 1.0.2: Extensive refactor - simplified logging, fixed duplicate messages, improved formatting
@@ -449,7 +450,7 @@ class Jira:
             Dict containing issues, total count, displayed count, and nextPageToken (if available)
         """
         self.logger.info(f"Searching issues with query: {query}")
-        endpoint = "search"
+        endpoint = "search/jql"
 
         # Determine if the query is already JQL or needs conversion
         if any(
